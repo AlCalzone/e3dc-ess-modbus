@@ -271,10 +271,9 @@ class E3dcPowerStation(Device):
         await self.async_ensure_setup()
         if not self._inverter_block_served:
             return False
-        found = dict(self.inverters or {})
-        added = False
+        found: dict[int, Inverter] = {}
         for number in range(INVERTER_COUNT):
-            if number in found:
+            if number in (self.inverters or {}):
                 continue
             inverter = await self._async_read_inverter_slot(
                 number, (ModbusExceptionError, ModbusTimeoutError), logging.DEBUG
@@ -283,10 +282,12 @@ class E3dcPowerStation(Device):
                 number, inverter, logging.DEBUG
             ):
                 found[number] = inverter
-                added = True
+        # Merge into the current slots, which an overlapping rescan may have changed
+        current = dict(self.inverters or {})
+        added = {n: inverter for n, inverter in found.items() if n not in current}
         if added:
-            self._set_inverters(found)
-        return added
+            self._set_inverters(current | added)
+        return bool(added)
 
     async def _async_read_inverter_slot(
         self, number: int, absent: tuple[type[Exception], ...], level: int

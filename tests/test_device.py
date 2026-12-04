@@ -267,6 +267,38 @@ async def test_the_rescan_reads_only_the_slots_left_out(
     assert station.inverters is inverters
 
 
+async def test_overlapping_rescans_keep_each_others_inverters(
+    station: E3dcPowerStation,
+    mock_modbus_unit: MockModbusUnit,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await station.async_ensure_setup()
+    connect_inverter(mock_modbus_unit, 2)
+    slot_2 = register(41000 + 2 * 34)
+    gate = asyncio.Event()
+    paused = asyncio.Event()
+    read = mock_modbus_unit.read_holding_registers
+
+    async def pause_first_slot_2_read(address: int, count: int) -> list[int]:
+        if address == slot_2 and not paused.is_set():
+            paused.set()
+            await gate.wait()
+        return await read(address, count)
+
+    monkeypatch.setattr(
+        mock_modbus_unit, "read_holding_registers", pause_first_slot_2_read
+    )
+    # The first rescan sees slot 1 empty, then waits at slot 2
+    first = asyncio.create_task(station.async_find_inverters())
+    await paused.wait()
+    connect_inverter(mock_modbus_unit, 1)
+    assert await station.async_find_inverters()
+    gate.set()
+
+    assert not await first
+    assert list(_inverters(station)) == [0, 1, 2]
+
+
 async def test_a_sleeping_inverter_stays_polled(
     station: E3dcPowerStation, mock_modbus_unit: MockModbusUnit
 ) -> None:
