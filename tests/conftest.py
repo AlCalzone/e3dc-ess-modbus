@@ -8,6 +8,7 @@ from modbus_connection.encode import encode_int, encode_string
 from modbus_connection.mock import MockModbusUnit
 
 from e3dc_ess_modbus import E3dcPowerStation
+from e3dc_ess_modbus.inverter import inverter_registers
 from e3dc_ess_modbus.model import register
 
 
@@ -111,7 +112,7 @@ def seed(unit: MockModbusUnit, holding: dict[int, int | list[int]] = HOLDING) ->
 
 def connect_inverter(unit: MockModbusUnit, slot: int, voltage: int = 2302) -> None:
     """Give inverter ``slot`` a grid voltage on L1, in 0.1 V."""
-    seed(unit, {41018 + slot * 34: voltage})
+    seed(unit, {inverter_registers(slot).start + 18: voltage})
 
 
 @pytest.fixture

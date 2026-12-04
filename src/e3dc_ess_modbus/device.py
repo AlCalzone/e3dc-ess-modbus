@@ -27,7 +27,13 @@ from .control import (
 from .enums import PowerMeterType
 from .errors import NotAnE3dcError
 from .identity import Identity
-from .inverter import INVERTER_COUNT, INVERTER_STRIDE, Inverter, Inverters
+from .inverter import (
+    INVERTER_COUNT,
+    INVERTER_STRIDE,
+    Inverter,
+    Inverters,
+    inverter_registers,
+)
 from .meters import PowerMeters, WidePowerMeters
 from .model import UpdateReport
 from .power import DcStrings, PowerFlows
@@ -297,14 +303,14 @@ class E3dcPowerStation(Device):
         try:
             await inverter.async_update()
         except absent as err:
-            first = 41000 + number * INVERTER_STRIDE
+            registers = inverter_registers(number)
             _LOGGER.log(
                 level,
                 "Power station %s refuses inverter slot %d (registers %d-%d): %s",
                 self.serial_number,
                 number,
-                first,
-                first + INVERTER_STRIDE - 1,
+                registers[0],
+                registers[-1],
                 err,
             )
             return None
