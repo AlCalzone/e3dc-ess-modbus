@@ -73,6 +73,7 @@ An E3/DC home power station. `timeout` asks the connection for a per-request tim
 - `await async_update_readings()`: refresh what the device measures and reports on its own: power, DC strings, wallboxes, meters, power output and inverter mode status, battery limits and inverters.
 - `await async_update_settings()`: refresh the values that change only when written: the feed-in limit, the failsafe timeouts and the battery remote control flag.
 - `await async_read_raw()`: every register read, undecoded.
+- `await async_find_inverters()`: read the inverter slots that `inverters` leaves out once, and add the ones that now hold an inverter. Returns whether `inverters` changed. Call it now and then to find an inverter that was offline or refused its slot during setup.
 - `serial_number`, `model`: from the identity block.
 - `readings_components`, `settings_components`: the components this firmware serves, once setup has run.
 - `power_meter_readings`: the eight meter slots as `PowerMeterReading`, keyed by slot 0 to 7.
@@ -207,9 +208,9 @@ Optional. Present on firmware 2026_04 or later.
 
 ### `inverters` (`Inverters`)
 
-Optional. Present when any inverter slot answers.
+Optional. Present when any inverter slot holds an inverter.
 
-A mapping of slot number to `Inverter`, with every slot that answers its registers. Inverter 0 is the device's own. Slots 1 to 7 are for additional solar inverters, and an empty slot may answer with zeros. A slot that fails during setup stays absent until a new `E3dcPowerStation` sets up.
+A mapping of slot number to `Inverter`. Inverter 0 is the device's own, and it is always in the mapping when its slot answers. Slots 1 to 7 are for additional solar inverters. An empty slot may answer with zeros, so an additional slot joins only once it reports a grid voltage. It stays after that, even when it reports no grid voltage while it sleeps. Setup looks at every slot once. After that, only `async_find_inverters()` looks at the slots left out.
 
 - `is_connected`: the inverter reports a grid voltage.
 - `active_power_l1` to `active_power_l3`: active power per phase, in W.

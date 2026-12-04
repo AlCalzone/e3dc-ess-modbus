@@ -109,6 +109,11 @@ def seed(unit: MockModbusUnit, holding: dict[int, int | list[int]] = HOLDING) ->
         unit.holding[register(index)] = value
 
 
+def connect_inverter(unit: MockModbusUnit, slot: int, voltage: int = 2302) -> None:
+    """Give inverter ``slot`` a grid voltage on L1, in 0.1 V."""
+    seed(unit, {41018 + slot * 34: voltage})
+
+
 @pytest.fixture
 def station(mock_modbus_unit: MockModbusUnit) -> E3dcPowerStation:
     """A current S10 X with every block of the 2026_04 firmware."""
