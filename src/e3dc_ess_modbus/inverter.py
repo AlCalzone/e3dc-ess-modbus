@@ -10,6 +10,12 @@ INVERTER_COUNT = 8
 INVERTER_STRIDE = 34
 
 
+def inverter_registers(number: int) -> range:
+    """Return the registers of inverter slot ``number``, numbered as in the manual."""
+    first = 41000 + number * INVERTER_STRIDE
+    return range(first, first + INVERTER_STRIDE)
+
+
 class Inverter(E3dcComponent):
     """One inverter, placed with ``base_offset``.
 

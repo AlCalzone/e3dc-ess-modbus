@@ -27,7 +27,13 @@ from .control import (
 from .enums import PowerMeterType
 from .errors import NotAnE3dcError
 from .identity import Identity
-from .inverter import INVERTER_COUNT, INVERTER_STRIDE, Inverter, Inverters
+from .inverter import (
+    INVERTER_COUNT,
+    INVERTER_STRIDE,
+    Inverter,
+    Inverters,
+    inverter_registers,
+)
 from .meters import PowerMeters, WidePowerMeters
 from .model import UpdateReport
 from .power import DcStrings, PowerFlows
@@ -97,6 +103,8 @@ class E3dcPowerStation(Device):
         self.inverter_mode_control: InverterModeControl | None = None
         self.battery_limits: BatteryLimits | None = None
         self.inverters: Inverters | None = None
+        # Whether any inverter slot answered, so the firmware has the block
+        self._inverter_block_served = False
 
         self._setup_lock = asyncio.Lock()
         self._wide_meters_fresh = False
@@ -238,35 +246,98 @@ class E3dcPowerStation(Device):
             raise NotAnE3dcError(self.identity.magic)
 
     async def _async_find_inverters(self) -> None:
-        """Keep every inverter slot that answers its block.
+        """Keep slot 0 and every additional inverter slot with an inverter.
 
-        A slot without an inverter may answer with zeros. ``is_connected``
-        tells the two apart once the inverter reports a grid voltage. Once
-        slot 0 has answered, any refusal or timeout of an additional slot
-        means that slot is absent until a new ``E3dcPowerStation`` sets up.
+        Until a slot answers, only a refusal means a slot is absent. After
+        that, any refusal or timeout of a slot means it is absent for now.
         """
         found: dict[int, Inverter] = {}
         for number in range(INVERTER_COUNT):
-            inverter = Inverter(self.modbus_unit, base_offset=number * INVERTER_STRIDE)
             absent: tuple[type[Exception], ...] = (
-                (IllegalDataAddressError, IllegalFunctionError)
-                if not found
-                else (ModbusExceptionError, ModbusTimeoutError)
+                (ModbusExceptionError, ModbusTimeoutError)
+                if self._inverter_block_served
+                else (IllegalDataAddressError, IllegalFunctionError)
             )
-            try:
-                await inverter.async_update()
-            except absent as err:
-                _LOGGER.info(
-                    "Power station %s refuses inverter slot %d (registers %d-%d): %s",
-                    self.serial_number,
-                    number,
-                    41000 + number * INVERTER_STRIDE,
-                    41000 + number * INVERTER_STRIDE + INVERTER_STRIDE - 1,
-                    err,
-                )
+            inverter = await self._async_read_inverter_slot(
+                number, absent, logging.INFO
+            )
+            if inverter is None:
                 continue
-            found[number] = inverter
-        self.inverters = Inverters(self.modbus_unit, found) if found else None
+            self._inverter_block_served = True
+            if self._has_inverter(number, inverter, logging.INFO):
+                found[number] = inverter
+        self._set_inverters(found)
+
+    async def async_find_inverters(self) -> bool:
+        """Look again at the inverter slots that ``inverters`` leaves out.
+
+        Returns whether ``inverters`` changed. Does nothing on firmware that
+        refused every inverter slot during setup.
+        """
+        await self.async_ensure_setup()
+        if not self._inverter_block_served:
+            return False
+        found: dict[int, Inverter] = {}
+        for number in range(INVERTER_COUNT):
+            if number in (self.inverters or {}):
+                continue
+            inverter = await self._async_read_inverter_slot(
+                number, (ModbusExceptionError, ModbusTimeoutError), logging.DEBUG
+            )
+            if inverter is not None and self._has_inverter(
+                number, inverter, logging.DEBUG
+            ):
+                found[number] = inverter
+        # Merge into the current slots, which an overlapping rescan may have changed
+        current = dict(self.inverters or {})
+        added = {n: inverter for n, inverter in found.items() if n not in current}
+        if added:
+            self._set_inverters(current | added)
+        return bool(added)
+
+    async def _async_read_inverter_slot(
+        self, number: int, absent: tuple[type[Exception], ...], level: int
+    ) -> Inverter | None:
+        """Read one inverter slot, or ``None`` if it raises one of ``absent``."""
+        inverter = Inverter(self.modbus_unit, base_offset=number * INVERTER_STRIDE)
+        try:
+            await inverter.async_update()
+        except absent as err:
+            registers = inverter_registers(number)
+            _LOGGER.log(
+                level,
+                "Power station %s refuses inverter slot %d (registers %d-%d): %s",
+                self.serial_number,
+                number,
+                registers[0],
+                registers[-1],
+                err,
+            )
+            return None
+        return inverter
+
+    def _has_inverter(self, number: int, inverter: Inverter, level: int) -> bool:
+        """Whether a slot that answered holds an inverter.
+
+        Slot 0 is the device's own inverter. An empty additional slot may
+        answer with zeros, so it counts once it reports a grid voltage.
+        """
+        if number == 0 or inverter.is_connected:
+            return True
+        _LOGGER.log(
+            level,
+            "Power station %s reports no grid voltage on inverter slot %d, "
+            "so it is not polled",
+            self.serial_number,
+            number,
+        )
+        return False
+
+    def _set_inverters(self, found: dict[int, Inverter]) -> None:
+        """Poll the ``found`` inverter slots from now on."""
+        self.inverters = (
+            Inverters(self.modbus_unit, dict(sorted(found.items()))) if found else None
+        )
 
     def _forget_setpoints(self) -> None:
         """Forget every setpoint, because the device may have dropped them."""

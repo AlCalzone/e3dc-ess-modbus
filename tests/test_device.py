@@ -24,9 +24,10 @@ from e3dc_ess_modbus import (
     PowerMeterType,
     SgReadyStatus,
 )
+from e3dc_ess_modbus.inverter import inverter_registers
 from e3dc_ess_modbus.model import register
 
-from .conftest import FIRMWARE, MODEL, SERIAL, seed
+from .conftest import FIRMWARE, MODEL, SERIAL, connect_inverter, seed
 
 
 async def test_detect_reads_the_identity(mock_modbus_unit: MockModbusUnit) -> None:
@@ -200,13 +201,14 @@ def test_power_meter_readings_cover_every_slot(station: E3dcPowerStation) -> Non
     assert list(station.power_meter_readings) == list(range(8))
 
 
-async def test_every_answering_inverter_slot_is_kept(
-    station: E3dcPowerStation,
+async def test_slot_0_and_connected_inverters_are_polled(
+    station: E3dcPowerStation, mock_modbus_unit: MockModbusUnit
 ) -> None:
+    connect_inverter(mock_modbus_unit, 2)
     await station.async_update_readings()
 
-    assert list(station.inverters or ()) == list(range(8))
-    assert not _inverters(station)[1].is_connected
+    assert list(_inverters(station)) == [0, 2]
+    assert _inverters(station)[2].voltage_l1 == 230.2
     inverter = _inverters(station)[0]
     assert inverter.is_connected
     assert inverter.apparent_power_l1 == 1800
@@ -219,28 +221,98 @@ async def test_every_answering_inverter_slot_is_kept(
     assert inverter.dc_current_1 == 4.5
 
 
-async def test_an_inverter_offline_at_setup_connects_later(
+async def test_an_inverter_connected_after_setup_is_found_by_the_rescan(
     station: E3dcPowerStation, mock_modbus_unit: MockModbusUnit
 ) -> None:
     await station.async_update_readings()
-    assert not _inverters(station)[1].is_connected
+    connect_inverter(mock_modbus_unit, 1)
+    await station.async_update_readings()
+    assert list(_inverters(station)) == [0]
 
-    seed(mock_modbus_unit, {41034 + 18: 2302})
+    assert await station.async_find_inverters()
     await station.async_update_readings()
 
-    assert _inverters(station)[1].is_connected
+    assert list(_inverters(station)) == [0, 1]
     assert _inverters(station)[1].voltage_l1 == 230.2
 
 
-async def test_a_refused_inverter_slot_is_dropped(
+async def test_a_refused_inverter_slot_is_found_once_it_answers(
     mock_modbus_unit: MockModbusUnit,
 ) -> None:
     seed(mock_modbus_unit)
-    mock_modbus_unit.fail_read(register(41000 + 7 * 34), IllegalDataAddressError())
+    connect_inverter(mock_modbus_unit, 7)
+    mock_modbus_unit.fail_read(
+        register(inverter_registers(7).start), IllegalDataAddressError()
+    )
     station = E3dcPowerStation(mock_modbus_unit)
     await station.async_update_readings()
+    assert list(_inverters(station)) == [0]
+    assert not await station.async_find_inverters()
 
-    assert list(station.inverters or ()) == list(range(7))
+    mock_modbus_unit.fail_read(register(inverter_registers(7).start), None)
+
+    assert await station.async_find_inverters()
+    assert list(_inverters(station)) == [0, 7]
+
+
+async def test_the_rescan_reads_only_the_slots_left_out(
+    station: E3dcPowerStation, mock_modbus_unit: MockModbusUnit
+) -> None:
+    connect_inverter(mock_modbus_unit, 1)
+    await station.async_ensure_setup()
+    inverters = station.inverters
+    mock_modbus_unit.read_events.clear()
+
+    assert not await station.async_find_inverters()
+
+    # Slots 2 to 7, one read each
+    assert len(mock_modbus_unit.read_events) == 6
+    assert station.inverters is inverters
+
+
+async def test_overlapping_rescans_keep_each_others_inverters(
+    station: E3dcPowerStation,
+    mock_modbus_unit: MockModbusUnit,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await station.async_ensure_setup()
+    connect_inverter(mock_modbus_unit, 2)
+    slot_2 = register(inverter_registers(2).start)
+    gate = asyncio.Event()
+    paused = asyncio.Event()
+    read = mock_modbus_unit.read_holding_registers
+
+    async def pause_first_slot_2_read(address: int, count: int) -> list[int]:
+        if address == slot_2 and not paused.is_set():
+            paused.set()
+            await gate.wait()
+        return await read(address, count)
+
+    monkeypatch.setattr(
+        mock_modbus_unit, "read_holding_registers", pause_first_slot_2_read
+    )
+    # The first rescan sees slot 1 empty, then waits at slot 2
+    first = asyncio.create_task(station.async_find_inverters())
+    await paused.wait()
+    connect_inverter(mock_modbus_unit, 1)
+    assert await station.async_find_inverters()
+    gate.set()
+
+    assert not await first
+    assert list(_inverters(station)) == [0, 1, 2]
+
+
+async def test_a_sleeping_inverter_stays_polled(
+    station: E3dcPowerStation, mock_modbus_unit: MockModbusUnit
+) -> None:
+    connect_inverter(mock_modbus_unit, 1)
+    await station.async_update_readings()
+
+    connect_inverter(mock_modbus_unit, 1, voltage=0)
+    await station.async_update_readings()
+
+    assert list(_inverters(station)) == [0, 1]
+    assert not _inverters(station)[1].is_connected
 
 
 async def test_battery_limits(station: E3dcPowerStation) -> None:
@@ -398,8 +470,8 @@ async def test_a_poll_costs_one_read_per_block(
     await station.async_update_readings()
 
     # power, DC strings, wallboxes, meters, wide meters, grid status, inverter
-    # mode, battery limits, and three reads for the eight inverter slots
-    assert len(mock_modbus_unit.read_events) == 11
+    # mode, battery limits, and the device's own inverter
+    assert len(mock_modbus_unit.read_events) == 9
 
 
 async def test_raw_dump_covers_every_component(
@@ -493,7 +565,11 @@ async def test_a_middle_inverter_slot_refusing_keeps_the_others(
     mock_modbus_unit: MockModbusUnit, caplog: pytest.LogCaptureFixture
 ) -> None:
     seed(mock_modbus_unit)
-    mock_modbus_unit.fail_read(register(41000 + 3 * 34), IllegalDataAddressError())
+    for slot in range(1, 8):
+        connect_inverter(mock_modbus_unit, slot)
+    mock_modbus_unit.fail_read(
+        register(inverter_registers(3).start), IllegalDataAddressError()
+    )
     station = E3dcPowerStation(mock_modbus_unit)
     with caplog.at_level(logging.INFO):
         await station.async_update_readings()
@@ -506,7 +582,7 @@ async def test_no_inverter_slot_answering(mock_modbus_unit: MockModbusUnit) -> N
     seed(mock_modbus_unit)
     for slot in range(8):
         mock_modbus_unit.fail_read(
-            register(41000 + slot * 34), IllegalDataAddressError()
+            register(inverter_registers(slot).start), IllegalDataAddressError()
         )
     station = E3dcPowerStation(mock_modbus_unit)
     report = await station.async_update_readings()
@@ -514,6 +590,9 @@ async def test_no_inverter_slot_answering(mock_modbus_unit: MockModbusUnit) -> N
     assert station.inverters is None
     assert "inverters" not in station.readings_components
     assert report.complete
+    mock_modbus_unit.read_events.clear()
+    assert not await station.async_find_inverters()
+    assert not mock_modbus_unit.read_events
 
 
 async def test_a_zero_timeout_is_passed_through(
@@ -566,7 +645,8 @@ async def test_an_additional_slot_failing_otherwise_is_absent(
     mock_modbus_unit: MockModbusUnit, error: Exception
 ) -> None:
     seed(mock_modbus_unit)
-    mock_modbus_unit.fail_read(register(41000 + 34), error)
+    connect_inverter(mock_modbus_unit, 1)
+    mock_modbus_unit.fail_read(register(inverter_registers(1).start), error)
     station = E3dcPowerStation(mock_modbus_unit)
     report = await station.async_update_readings()
 
