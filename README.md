@@ -241,6 +241,7 @@ Keeps setpoints alive against the 30 second watchdog. One lock serializes starti
 
 - `EmergencyPowerStatus`: `NOT_SUPPORTED`, `ACTIVE`, `INACTIVE`, `NOT_AVAILABLE`, `MOTOR_SWITCH_OFF`.
 - `EmsStatus` (flags): `CHARGING_LOCKED`, `DISCHARGING_LOCKED`, `EMERGENCY_POWER_READY`, `WEATHER_BASED_CHARGING`, `FEED_IN_LIMITED`, `CHARGE_LOCK_TIME`, `DISCHARGE_LOCK_TIME`.
+- `WallboxControl` (flags): `AVAILABLE`, `SOLAR_MODE`, `CHARGING_ABORTED`, `CHARGING`, `TYPE2_LOCKED`, `TYPE2_PLUGGED`, `SCHUKO_ON`, `SCHUKO_PLUGGED`, `SCHUKO_LOCKED`, `RELAY_16A_1P`, `RELAY_16A_3P`, `RELAY_32A_3P`, `ONE_PHASE`. The bits of a wallbox control word, one for each `Wallbox` attribute of the same name.
 - `PowerMeterType`: `ROOT`, `EXTERNAL_PRODUCTION`, `BIDIRECTIONAL`, `EXTERNAL_CONSUMPTION`, `FARM`, `NOT_USED`, `WALLBOX`, `EXTERNAL_FARM`, `DATA_DISPLAY`, `CONTROL_BYPASS`.
 - `InverterModeRequest`: `DISABLE_OVERWRITE`, `FORCE_IDLE_OFF_GRID_POWER_SAVE`.
 - `InverterMode`: `INIT`, `IDLE_OFF_GRID_POWER_SAVE`.
