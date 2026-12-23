@@ -35,6 +35,27 @@ class EmsStatus(IntFlag):
     """A discharge lockout period configured under Smart Charge is active."""
 
 
+class WallboxControl(IntFlag):
+    """Registers 40088 to 40095: the bits of a wallbox control word.
+
+    ``Wallbox`` has an attribute for each of them.
+    """
+
+    AVAILABLE = 1 << 0
+    SOLAR_MODE = 1 << 1
+    CHARGING_ABORTED = 1 << 2
+    CHARGING = 1 << 3
+    TYPE2_LOCKED = 1 << 4
+    TYPE2_PLUGGED = 1 << 5
+    SCHUKO_ON = 1 << 6
+    SCHUKO_PLUGGED = 1 << 7
+    SCHUKO_LOCKED = 1 << 8
+    RELAY_16A_1P = 1 << 9
+    RELAY_16A_3P = 1 << 10
+    RELAY_32A_3P = 1 << 11
+    ONE_PHASE = 1 << 12
+
+
 class PowerMeterType(IntEnum):
     """Registers 40105, 40109, ...: what a power meter slot measures."""
 

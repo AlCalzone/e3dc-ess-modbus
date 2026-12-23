@@ -15,6 +15,7 @@ from .enums import (
     InverterModeRequest,
     PowerMeterType,
     SgReadyStatus,
+    WallboxControl,
 )
 from .errors import (
     E3dcError,
@@ -66,6 +67,7 @@ __all__ = [
     "SetpointHolds",
     "UpdateReport",
     "Wallbox",
+    "WallboxControl",
     "Wallboxes",
     "WidePowerMeters",
 ]

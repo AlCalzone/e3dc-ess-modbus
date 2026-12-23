@@ -23,6 +23,7 @@ from e3dc_ess_modbus import (
     NotAnE3dcError,
     PowerMeterType,
     SgReadyStatus,
+    WallboxControl,
 )
 from e3dc_ess_modbus.inverter import inverter_registers
 from e3dc_ess_modbus.model import register
@@ -140,6 +141,46 @@ async def test_wallboxes(station: E3dcPowerStation) -> None:
     assert wallbox.type2_plugged is True
     assert wallbox.one_phase is False
     assert station.wallboxes.slots[1].available is False
+
+
+@pytest.mark.parametrize(
+    ("number", "name"),
+    # In the order the manual lists the bits
+    enumerate(
+        (
+            "available",
+            "solar_mode",
+            "charging_aborted",
+            "charging",
+            "type2_locked",
+            "type2_plugged",
+            "schuko_on",
+            "schuko_plugged",
+            "schuko_locked",
+            "relay_16a_1p",
+            "relay_16a_3p",
+            "relay_32a_3p",
+            "one_phase",
+        )
+    ),
+)
+async def test_wallbox_control_bits(
+    station: E3dcPowerStation,
+    mock_modbus_unit: MockModbusUnit,
+    number: int,
+    name: str,
+) -> None:
+    assert WallboxControl[name.upper()] == 1 << number
+    mock_modbus_unit.holding[register(40088)] = 1 << number
+
+    await station.async_update_readings()
+
+    wallbox = station.wallboxes.slots[0]
+    assert [
+        flag.name.lower()
+        for flag in WallboxControl
+        if flag.name and getattr(wallbox, flag.name.lower())
+    ] == [name]
 
 
 async def test_wallbox_writes_change_only_their_bit(
